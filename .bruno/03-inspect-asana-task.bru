@@ -1,0 +1,42 @@
+meta {
+  name: 03 - Inspect Asana task
+  type: http
+  seq: 3
+}
+
+get {
+  url: https://app.asana.com/api/1.0/tasks/:task_gid?opt_fields=gid,completed,assignee.gid,projects.gid,num_subtasks,parent.gid,parent.completed,parent.assignee.gid,parent.projects.gid,parent.num_subtasks,parent.parent.gid
+  body: none
+  auth: bearer
+}
+
+params:query {
+  opt_fields: gid,completed,assignee.gid,projects.gid,num_subtasks,parent.gid,parent.completed,parent.assignee.gid,parent.projects.gid,parent.num_subtasks,parent.parent.gid
+}
+
+params:path {
+  task_gid: TASK_GID
+}
+
+auth:bearer {
+  token: {{asana_pat}}
+}
+
+script:post-response {
+  const task = res.getStatus() === 200 ? res.getBody()?.data : null;
+  if (task) {
+    const owner = bru.getVar("asana_user_gid");
+    const project = bru.getEnvVar("asana_project_gid");
+    const summarize = item => ({
+      completed: item.completed,
+      assigned_to_me: owner ? item.assignee?.gid === owner : null,
+      in_project: Array.isArray(item.projects) ? item.projects.some(entry => entry.gid === project) : null,
+      num_subtasks: item.num_subtasks,
+      has_parent: Boolean(item.parent)
+    });
+    res.setBody({
+      task: summarize(task),
+      parent: task.parent ? { gid: task.parent.gid, ...summarize(task.parent) } : null
+    });
+  }
+}

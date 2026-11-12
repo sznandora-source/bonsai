@@ -1,5 +1,6 @@
 const API = 'https://app.asana.com/api/1.0'
 const PROJECT_GID = '1214108719577446'
+const TASK_FIELDS = 'gid,name,due_on,completed,custom_fields.name,custom_fields.display_value,custom_fields.id_prefix,custom_fields.enabled'
 
 interface AsanaProfile {
   gid: string
@@ -10,6 +11,8 @@ export interface AsanaTask {
   gid: string
   name: string
   taskId: string
+  isSubtask: boolean
+  parentName?: string
   due_on?: string | null
 }
 
@@ -20,9 +23,11 @@ interface AsanaCustomField {
   enabled?: boolean
 }
 
-interface AsanaTaskRecord extends Omit<AsanaTask, 'taskId'> {
+interface AsanaTaskRecord extends Omit<AsanaTask, 'taskId' | 'isSubtask' | 'parentName'> {
   completed: boolean
-  assignee: { gid: string } | null
+  assignee?: { gid: string } | null
+  parent?: { gid: string; name?: string } | null
+  num_subtasks?: number
   custom_fields?: AsanaCustomField[] | null
 }
 
@@ -37,6 +42,10 @@ function getTaskId(task: AsanaTaskRecord): string {
   if (taskId) return taskId.display_value!.trim()
   const customIds = fields.filter(field => field.id_prefix)
   return customIds.length === 1 ? customIds[0].display_value!.trim() : task.gid
+}
+
+function toTask(task: AsanaTaskRecord, isSubtask: boolean, parentName?: string): AsanaTask {
+  return { gid: task.gid, name: task.name, due_on: task.due_on, taskId: getTaskId(task), isSubtask, parentName }
 }
 
 export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
@@ -59,29 +68,46 @@ export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetc
     return await response.json() as AsanaResponse<T>
   }
 
-  const { data: profile } = await get<AsanaProfile>('/users/me', new URLSearchParams({ opt_fields: 'gid,name' }))
-  const params = new URLSearchParams({
-    completed_since: 'now',
-    limit: '100',
-    opt_fields: 'gid,name,due_on,completed,assignee.gid,custom_fields.name,custom_fields.display_value,custom_fields.id_prefix,custom_fields.enabled',
-  })
-  const tasks: AsanaTask[] = []
-  const offsets = new Set<string>()
-  let offset: string | undefined
-  do {
-    if (offset) {
-      if (offsets.has(offset)) throw new Error('Nem sikerült beolvasni az Asana-lista összes oldalát.')
-      offsets.add(offset)
-      params.set('offset', offset)
-    }
-    const page = await get<AsanaTaskRecord[]>(`/projects/${PROJECT_GID}/tasks`, params)
-    for (const task of page.data) {
-      if (task.completed === false && task.assignee?.gid === profile.gid) {
-        tasks.push({ gid: task.gid, name: task.name, due_on: task.due_on, taskId: getTaskId(task) })
+  async function* listTasks(path: string, query: Record<string, string>) {
+    const params = new URLSearchParams({ limit: '100', ...query })
+    const offsets = new Set<string>()
+    let offset: string | undefined
+    do {
+      if (offset) {
+        if (offsets.has(offset)) throw new Error('Nem sikerült beolvasni az Asana-lista összes oldalát.')
+        offsets.add(offset)
+        params.set('offset', offset)
       }
-    }
-    offset = page.next_page?.offset
-  } while (offset)
+      const page = await get<AsanaTaskRecord[]>(path, params)
+      yield* page.data
+      offset = page.next_page?.offset
+    } while (offset)
+  }
 
-  return { profile, tasks }
+  const { data: profile } = await get<AsanaProfile>('/users/me', new URLSearchParams({ opt_fields: 'gid,name' }))
+  const tasks = new Map<string, AsanaTask>()
+  const parents = new Map<string, string>()
+  for await (const task of listTasks(`/projects/${PROJECT_GID}/tasks`, {
+    opt_fields: `${TASK_FIELDS},assignee.gid,parent.gid,parent.name,num_subtasks`,
+  })) {
+    if (task.assignee?.gid !== profile.gid) continue
+    // A completed parent can still have open subtasks.
+    if (task.num_subtasks !== 0) parents.set(task.gid, task.name)
+    if (task.completed === false) tasks.set(task.gid, toTask(task, Boolean(task.parent), task.parent?.name?.trim()))
+  }
+
+  // The Map iterator also visits newly discovered parents, once per GID.
+  for (const [gid, name] of parents) {
+    for await (const task of listTasks(`/tasks/${encodeURIComponent(gid)}/subtasks`, {
+      opt_fields: `${TASK_FIELDS},num_subtasks`,
+    })) {
+      if (task.num_subtasks !== 0) parents.set(task.gid, task.name)
+      if (task.completed !== false) continue
+      const existing = tasks.get(task.gid)
+      const parentName = name.trim() || existing?.parentName
+      tasks.set(task.gid, existing ? { ...existing, isSubtask: true, parentName } : toTask(task, true, parentName))
+    }
+  }
+
+  return { profile, tasks: [...tasks.values()] }
 }

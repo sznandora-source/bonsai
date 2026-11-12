@@ -1,91 +1,96 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { loadAsanaTasks, type AsanaTask } from './asana'
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import { loadAsanaTasks, type AsanaTask } from "./asana";
 
-const TOKEN_KEY = 'branch-generator:asana-pat'
-const emit = defineEmits<{ select: [task: AsanaTask] }>()
-const draftToken = ref('')
-const profileName = ref('')
-const tasks = ref<AsanaTask[]>([])
-const selectedGid = ref('')
-const loading = ref(false)
-const error = ref('')
-const hasSavedToken = ref(false)
-const storageError = ref('')
-let token = ''
-let request: AbortController | undefined
+const TOKEN_KEY = "branch-generator:asana-pat";
+const emit = defineEmits<{ select: [task: AsanaTask] }>();
+const draftToken = ref("");
+const profileName = ref("");
+const tasks = ref<AsanaTask[]>([]);
+const selectedGid = ref("");
+const loading = ref(false);
+const error = ref("");
+const hasSavedToken = ref(false);
+const storageError = ref("");
+let token = "";
+let request: AbortController | undefined;
 
 async function fetchTasks() {
-  const candidate = token || draftToken.value.trim()
-  if (!candidate || request) return
-  const controller = new AbortController()
-  request = controller
-  loading.value = true
-  error.value = ''
+  const candidate = token || draftToken.value.trim();
+  if (!candidate || request) return;
+  const controller = new AbortController();
+  request = controller;
+  loading.value = true;
+  error.value = "";
   try {
-    const result = await loadAsanaTasks(candidate, fetch, controller.signal)
-    if (controller.signal.aborted) return
-    token = candidate
+    const result = await loadAsanaTasks(candidate, fetch, controller.signal);
+    if (controller.signal.aborted) return;
+    token = candidate;
     try {
-      localStorage.setItem(TOKEN_KEY, token)
-      hasSavedToken.value = true
-      storageError.value = ''
+      localStorage.setItem(TOKEN_KEY, token);
+      hasSavedToken.value = true;
+      storageError.value = "";
     } catch {
-      storageError.value = 'A böngésző nem engedte menteni a tokent. Újratöltés után újra meg kell adnod.'
+      storageError.value =
+        "A böngésző nem engedte menteni a tokent. Újratöltés után újra meg kell adnod.";
     }
-    draftToken.value = ''
-    profileName.value = result.profile.name
-    tasks.value = result.tasks
-    if (!tasks.value.some(task => task.gid === selectedGid.value)) selectedGid.value = ''
+    draftToken.value = "";
+    profileName.value = result.profile.name;
+    tasks.value = result.tasks;
+    if (!tasks.value.some((task) => task.gid === selectedGid.value))
+      selectedGid.value = "";
   } catch (cause) {
     if (!controller.signal.aborted) {
-      error.value = cause instanceof Error ? cause.message : 'Nem sikerült betölteni az Asana-feladatokat.'
+      error.value =
+        cause instanceof Error
+          ? cause.message
+          : "Nem sikerült betölteni az Asana-feladatokat.";
     }
   } finally {
     if (request === controller) {
-      request = undefined
-      loading.value = false
+      request = undefined;
+      loading.value = false;
     }
   }
 }
 
 function disconnect() {
-  request?.abort()
-  request = undefined
-  loading.value = false
-  token = ''
-  draftToken.value = ''
-  profileName.value = ''
-  tasks.value = []
-  selectedGid.value = ''
-  error.value = ''
-  storageError.value = ''
+  request?.abort();
+  request = undefined;
+  loading.value = false;
+  token = "";
+  draftToken.value = "";
+  profileName.value = "";
+  tasks.value = [];
+  selectedGid.value = "";
+  error.value = "";
+  storageError.value = "";
   if (hasSavedToken.value) {
     try {
-      localStorage.removeItem(TOKEN_KEY)
-      hasSavedToken.value = false
+      localStorage.removeItem(TOKEN_KEY);
+      hasSavedToken.value = false;
     } catch {
-      storageError.value = 'A böngésző nem engedte törölni a mentett tokent.'
+      storageError.value = "A böngésző nem engedte törölni a mentett tokent.";
     }
   }
 }
 
 function selectTask() {
-  const task = tasks.value.find(task => task.gid === selectedGid.value)
-  if (task) emit('select', task)
+  const task = tasks.value.find((task) => task.gid === selectedGid.value);
+  if (task) emit("select", task);
 }
 
 onMounted(() => {
   try {
-    draftToken.value = localStorage.getItem(TOKEN_KEY) ?? ''
-    hasSavedToken.value = Boolean(draftToken.value)
+    draftToken.value = localStorage.getItem(TOKEN_KEY) ?? "";
+    hasSavedToken.value = Boolean(draftToken.value);
   } catch {
     // The connection can still be used when browser storage is disabled.
   }
-  if (hasSavedToken.value) void fetchTasks()
-})
+  if (hasSavedToken.value) void fetchTasks();
+});
 
-onBeforeUnmount(() => request?.abort())
+onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
@@ -94,49 +99,127 @@ onBeforeUnmount(() => request?.abort())
     <div class="asana-content">
       <template v-if="!profileName">
         <label for="asana-pat">Személyes hozzáférési token (PAT)</label>
-        <input id="asana-pat" v-model="draftToken" type="password" autocomplete="off"
-          :disabled="loading" aria-describedby="asana-token-help" @keydown.enter.prevent="fetchTasks" />
-        <p id="asana-token-help" class="hint">Az app megjegyzi a tokent ebben a böngészőben.</p>
+        <input
+          id="asana-pat"
+          v-model="draftToken"
+          type="password"
+          autocomplete="off"
+          :disabled="loading"
+          aria-describedby="asana-token-help"
+          @keydown.enter.prevent="fetchTasks"
+        />
+        <p id="asana-token-help" class="hint">
+          Az app megjegyzi a tokent ebben a böngészőben.
+        </p>
         <div class="asana-actions">
-          <button type="button" :disabled="loading || !draftToken.trim()" @click="fetchTasks">Asana csatlakoztatása</button>
-          <button v-if="hasSavedToken" type="button" @click="disconnect">Mentett token törlése</button>
+          <button
+            type="button"
+            :disabled="loading || !draftToken.trim()"
+            @click="fetchTasks"
+          >
+            Asana csatlakoztatása
+          </button>
+          <button v-if="hasSavedToken" type="button" @click="disconnect">
+            Mentett token törlése
+          </button>
         </div>
       </template>
       <template v-else>
-        <p>Csatlakozva: <strong>{{ profileName }}</strong></p>
+        <p>
+          Csatlakozva: <strong>{{ profileName }}</strong>
+        </p>
         <template v-if="tasks.length">
-          <label for="asana-task">Nyitott feladataid</label>
-          <select id="asana-task" v-model="selectedGid" :disabled="loading" @change="selectTask">
+          <label for="asana-task">Nyitott feladatok és alfeladatok</label>
+          <select
+            id="asana-task"
+            v-model="selectedGid"
+            :disabled="loading"
+            @change="selectTask"
+          >
             <option value="">Válassz egy feladatot…</option>
             <option v-for="task in tasks" :key="task.gid" :value="task.gid">
-              {{ task.taskId !== task.gid ? `${task.taskId} – ` : '' }}{{ task.name }}
+              {{ task.isSubtask ? `${task.parentName || "Alfeladat"} · ` : "" }}{{ task.name }}
             </option>
           </select>
         </template>
-        <p v-else-if="!loading">Nincs rád osztott nyitott feladat ebben a projektben.</p>
+        <p v-else-if="!loading">
+          Nincs rád osztott nyitott feladat ebben a projektben.
+        </p>
         <div class="asana-actions">
-          <button type="button" :disabled="loading" @click="fetchTasks">Frissítés</button>
+          <button type="button" :disabled="loading" @click="fetchTasks">
+            Frissítés
+          </button>
           <button type="button" @click="disconnect">Leválasztás</button>
         </div>
       </template>
       <p v-if="loading" role="status">Asana-feladatok betöltése…</p>
       <p v-if="error" class="asana-error" role="alert">{{ error }}</p>
-      <p v-if="storageError" class="asana-error" role="alert">{{ storageError }}</p>
+      <p v-if="storageError" class="asana-error" role="alert">
+        {{ storageError }}
+      </p>
     </div>
   </details>
 </template>
 
 <style scoped>
-.asana-panel { margin-bottom: 25px; border: 1px solid #e0e6df; border-radius: 7px; padding: 12px 14px; }
-summary { cursor: pointer; color: #28543a; font-size: 13px; font-weight: 700; }
-summary span { color: #55665c; font-weight: 400; }
-.asana-content { display: grid; gap: 8px; padding-top: 14px; font-size: 13px; min-width: 0; }
-.asana-content label { font-weight: 700; }
-.asana-content p { margin: 0; }
-.asana-content input { width: 100%; height: 44px; border: 1px solid #e0e6df; border-radius: 7px; padding: 0 12px; }
-.asana-content select { appearance: auto; }
-.asana-content button { justify-self: start; background: #eaf2eb; color: #28543a; border: 1px solid #c8d9cb; border-radius: 7px; padding: 8px 12px; cursor: pointer; }
-.asana-content button:disabled { opacity: .55; cursor: not-allowed; }
-.asana-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.asana-error { color: #8f2e2e; }
+.asana-panel {
+  margin-bottom: 25px;
+  border: 1px solid #e0e6df;
+  border-radius: 7px;
+  padding: 12px 14px;
+}
+summary {
+  cursor: pointer;
+  color: #28543a;
+  font-size: 13px;
+  font-weight: 700;
+}
+summary span {
+  color: #55665c;
+  font-weight: 400;
+}
+.asana-content {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  font-size: 13px;
+  min-width: 0;
+}
+.asana-content label {
+  font-weight: 700;
+}
+.asana-content p {
+  margin: 0;
+}
+.asana-content input {
+  width: 100%;
+  height: 44px;
+  border: 1px solid #e0e6df;
+  border-radius: 7px;
+  padding: 0 12px;
+}
+.asana-content select {
+  appearance: auto;
+}
+.asana-content button {
+  justify-self: start;
+  background: #eaf2eb;
+  color: #28543a;
+  border: 1px solid #c8d9cb;
+  border-radius: 7px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.asana-content button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.asana-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.asana-error {
+  color: #8f2e2e;
+}
 </style>

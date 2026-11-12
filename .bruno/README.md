@@ -10,3 +10,5 @@ Ha a válaszban van `next_page.offset`, a következő oldalhoz a második kéré
 Az `asana_project_gid` mező csak a projekt számsorát fogadja el. Például a `https://app.asana.com/1/111111/project/222222` linkből a `222222` kerül a mezőbe.
 
 Az első kérés a PAT tulajdonosát azonosítja. A második kérés a [projekt nyitott feladatait](https://developers.asana.com/reference/gettasksforproject) olvassa ki; a felelős szerinti szűrést Bruno végzi helyben. A kérések nem módosítanak Asana-adatot.
+
+Hiányzó alfeladat ellenőrzéséhez futtasd a **01 - Asana profile**, majd a **03 - Inspect Asana task** kérést. A **Params** fülön a `task_gid` értéke az Asana-link `/task/` utáni számsora. A válasz megmutatja a feladat és a közvetlen szülő állapotát, valamint hogy a szülő a kiválasztott projektben van-e és rád van-e osztva. A sikeres összefoglaló nem tartalmaz tokent, neveket vagy más felhasználók azonosítóit.

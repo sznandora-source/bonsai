@@ -11,7 +11,7 @@ npm run dev
 
 Példa: `MED-131` feladatazonosító és `Hibás leírások javítása` cím esetén az eredmény `feature/MED-131-hibas-leirasok-javitasa`.
 
-Az **Asana-feladatok** részt lenyitva a saját [Asana PAT-oddal](https://developers.asana.com/docs/personal-access-token) csatlakozhatsz. A lista a token tulajdonosára osztott nyitott feladatokat mutatja a `1214108719577446` projektből. A kiválasztott feladat kitölti a címet és az azonosítót (az Asana egyedi feladatazonosítóját, vagy ha nincs ilyen, a feladat GID-jét); mindkettő átírható. Sikeres csatlakozáskor az app a böngésző `localStorage`-ába menti a tokent, és újratöltés után automatikusan újracsatlakozik. A **Leválasztás** törli a mentett tokent. Az Asana-listához internetkapcsolat kell; a kézi branchgenerálás offline is működik.
+Az **Asana-feladatok** részt lenyitva a saját [Asana PAT-oddal](https://developers.asana.com/docs/personal-access-token) csatlakozhatsz. A lista a token tulajdonosára osztott nyitott feladatokat mutatja a `1214108719577446` projektből, valamint a hozzá rendelt főfeladatok nyitott alfeladatait minden szinten, akkor is, ha a főfeladat lezárt vagy az alfeladatnak más a felelőse. A kiválasztott feladat kitölti a címet és az azonosítót (az Asana egyedi feladatazonosítóját, vagy ha nincs ilyen, a feladat GID-jét); mindkettő átírható. Sikeres csatlakozáskor az app a böngésző `localStorage`-ába menti a tokent, és újratöltés után automatikusan újracsatlakozik. A **Leválasztás** törli a mentett tokent. Az Asana-listához internetkapcsolat kell; a kézi branchgenerálás offline is működik.
 
 ## Ellenőrzés
 

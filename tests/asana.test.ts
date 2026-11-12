@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { loadAsanaTasks } from '../src/asana'
 
 test('reads all project pages and returns only the token owner’s open tasks', async () => {
-  const first = { gid: '1', name: 'Első', completed: false, assignee: { gid: '42' }, custom_fields: [
+  const first = { gid: '1', name: 'Első', completed: false, num_subtasks: 0, assignee: { gid: '42' }, custom_fields: [
     { name: 'Priority', display_value: 'High' },
     { name: 'Other ID', id_prefix: 'OTHER', display_value: 'OTHER-1' },
     { name: 'Task ID', display_value: 'MED-1' },
   ] }
-  const second = { gid: '2', name: 'Második', completed: false, assignee: { gid: '42' } }
+  const second = { gid: '2', name: 'Második', completed: false, num_subtasks: 0, assignee: { gid: '42' } }
   const responses = [
     { data: { gid: '42', name: 'Anna' } },
     {
@@ -29,11 +29,62 @@ test('reads all project pages and returns only the token owner’s open tasks', 
   assert.deepEqual(result.tasks.map(task => task.taskId), ['MED-1', '2'])
   assert.equal(urls[0].pathname, '/api/1.0/users/me')
   assert.equal(urls[1].pathname, '/api/1.0/projects/1214108719577446/tasks')
-  assert.equal(urls[1].searchParams.get('completed_since'), 'now')
+  assert.equal(urls[1].searchParams.has('completed_since'), false)
   assert.ok(urls[1].searchParams.get('opt_fields')?.split(',').includes('custom_fields.display_value'))
   assert.equal(urls[2].searchParams.get('offset'), 'next+/=')
   assert.equal(urls.length, 3)
   assert.ok(urls.every(url => url.origin === 'https://app.asana.com'))
+})
+
+test('includes and labels open subtasks of my project tasks without duplicating project entries', async () => {
+  const owner = { gid: '42' }
+  const other = { gid: '17' }
+  const task = (gid: string, assignee: { gid: string } | null, num_subtasks = 0) =>
+    ({ gid, name: gid, assignee, num_subtasks, completed: false })
+  const duplicate = { ...task('duplicate', owner), parent: { gid: 'parent' } }
+  const standalone = { ...task('standalone', owner), parent: { gid: 'other-parent', name: 'Másik főfeladat' } }
+  const urls: URL[] = []
+  const result = await loadAsanaTasks('example-token', async input => {
+    const url = new URL(String(input))
+    urls.push(url)
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
+      return Response.json({ data: [task('parent', owner, 4), duplicate, standalone, task('other-parent', other, 1)] })
+    }
+    assert.equal(url.pathname, '/api/1.0/tasks/parent/subtasks')
+    assert.equal(url.searchParams.has('completed_since'), false)
+    if (url.searchParams.get('offset') === 'next') {
+      return Response.json({ data: [task('unassigned', null), { ...task('closed', owner), completed: true }] })
+    }
+    return Response.json({ data: [duplicate, task('assigned-to-other', other)], next_page: { offset: 'next' } })
+  })
+  assert.deepEqual(Object.fromEntries(result.tasks.map(({ gid, isSubtask }) => [gid, isSubtask])), {
+    parent: false, duplicate: true, standalone: true, 'assigned-to-other': true, unassigned: true,
+  })
+  assert.equal(result.tasks.length, 5)
+  assert.deepEqual(result.tasks.map(task => task.parentName), [
+    undefined, 'parent', 'Másik főfeladat', 'parent', 'parent',
+  ])
+  assert.equal(urls.length, 4)
+})
+
+test('finds open descendants even if a parent is closed or the subtask is nested', async () => {
+  const owner = { gid: '42', name: 'Anna' }
+  const closed = (gid: string, assignee: typeof owner | null) =>
+    ({ gid, name: gid, assignee, completed: true, num_subtasks: 1 })
+  const result = await loadAsanaTasks('example-token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
+      return Response.json({ data: url.searchParams.has('completed_since') ? [] : [closed('main', owner)] })
+    }
+    if (url.pathname.endsWith('/tasks/main/subtasks')) {
+      return Response.json({ data: [closed('intermediate', null)] })
+    }
+    assert.equal(url.pathname, '/api/1.0/tasks/intermediate/subtasks')
+    return Response.json({ data: [{ gid: 'open', name: 'Nyitott', completed: false, num_subtasks: 0 }] })
+  })
+  assert.deepEqual(result.tasks.map(task => [task.gid, task.isSubtask, task.parentName]), [['open', true, 'intermediate']])
 })
 
 test('stops before reading the project when the PAT is rejected', async () => {
