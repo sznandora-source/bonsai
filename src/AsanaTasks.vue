@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { loadAsanaTasks, type AsanaTask } from './asana'
 
+const TOKEN_KEY = 'branch-generator:asana-pat'
 const emit = defineEmits<{ select: [task: AsanaTask] }>()
 const draftToken = ref('')
 const profileName = ref('')
@@ -9,6 +10,8 @@ const tasks = ref<AsanaTask[]>([])
 const selectedGid = ref('')
 const loading = ref(false)
 const error = ref('')
+const hasSavedToken = ref(false)
+const storageError = ref('')
 let token = ''
 let request: AbortController | undefined
 
@@ -23,6 +26,13 @@ async function fetchTasks() {
     const result = await loadAsanaTasks(candidate, fetch, controller.signal)
     if (controller.signal.aborted) return
     token = candidate
+    try {
+      localStorage.setItem(TOKEN_KEY, token)
+      hasSavedToken.value = true
+      storageError.value = ''
+    } catch {
+      storageError.value = 'A böngésző nem engedte menteni a tokent. Újratöltés után újra meg kell adnod.'
+    }
     draftToken.value = ''
     profileName.value = result.profile.name
     tasks.value = result.tasks
@@ -49,6 +59,15 @@ function disconnect() {
   tasks.value = []
   selectedGid.value = ''
   error.value = ''
+  storageError.value = ''
+  if (hasSavedToken.value) {
+    try {
+      localStorage.removeItem(TOKEN_KEY)
+      hasSavedToken.value = false
+    } catch {
+      storageError.value = 'A böngésző nem engedte törölni a mentett tokent.'
+    }
+  }
 }
 
 function selectTask() {
@@ -56,7 +75,17 @@ function selectTask() {
   if (task) emit('select', task)
 }
 
-onBeforeUnmount(disconnect)
+onMounted(() => {
+  try {
+    draftToken.value = localStorage.getItem(TOKEN_KEY) ?? ''
+    hasSavedToken.value = Boolean(draftToken.value)
+  } catch {
+    // The connection can still be used when browser storage is disabled.
+  }
+  if (hasSavedToken.value) void fetchTasks()
+})
+
+onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
@@ -67,8 +96,11 @@ onBeforeUnmount(disconnect)
         <label for="asana-pat">Személyes hozzáférési token (PAT)</label>
         <input id="asana-pat" v-model="draftToken" type="password" autocomplete="off"
           :disabled="loading" aria-describedby="asana-token-help" @keydown.enter.prevent="fetchTasks" />
-        <p id="asana-token-help" class="hint">A token az oldal újratöltésekor törlődik.</p>
-        <button type="button" :disabled="loading || !draftToken.trim()" @click="fetchTasks">Asana csatlakoztatása</button>
+        <p id="asana-token-help" class="hint">Az app megjegyzi a tokent ebben a böngészőben.</p>
+        <div class="asana-actions">
+          <button type="button" :disabled="loading || !draftToken.trim()" @click="fetchTasks">Asana csatlakoztatása</button>
+          <button v-if="hasSavedToken" type="button" @click="disconnect">Mentett token törlése</button>
+        </div>
       </template>
       <template v-else>
         <p>Csatlakozva: <strong>{{ profileName }}</strong></p>
@@ -77,7 +109,7 @@ onBeforeUnmount(disconnect)
           <select id="asana-task" v-model="selectedGid" :disabled="loading" @change="selectTask">
             <option value="">Válassz egy feladatot…</option>
             <option v-for="task in tasks" :key="task.gid" :value="task.gid">
-              {{ task.custom_id ? `${task.custom_id} – ` : '' }}{{ task.name }}
+              {{ task.taskId !== task.gid ? `${task.taskId} – ` : '' }}{{ task.name }}
             </option>
           </select>
         </template>
@@ -89,6 +121,7 @@ onBeforeUnmount(disconnect)
       </template>
       <p v-if="loading" role="status">Asana-feladatok betöltése…</p>
       <p v-if="error" class="asana-error" role="alert">{{ error }}</p>
+      <p v-if="storageError" class="asana-error" role="alert">{{ storageError }}</p>
     </div>
   </details>
 </template>

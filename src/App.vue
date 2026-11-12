@@ -16,7 +16,7 @@ const branchName = computed(() => createBranchName(type.value, taskId.value, tit
 watch([type, taskId, title], () => { copied.value = false; copyError.value = false })
 
 function fillFromAsana(task: AsanaTask) {
-  taskId.value = task.custom_id || task.gid
+  taskId.value = task.taskId
   title.value = task.name
 }
 

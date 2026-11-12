@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import { loadAsanaTasks } from '../src/asana'
 
 test('reads all project pages and returns only the token owner’s open tasks', async () => {
-  const first = { gid: '1', name: 'Első', custom_id: 'MED-1', completed: false, assignee: { gid: '42' } }
+  const first = { gid: '1', name: 'Első', completed: false, assignee: { gid: '42' }, custom_fields: [
+    { name: 'Priority', display_value: 'High' },
+    { name: 'Other ID', id_prefix: 'OTHER', display_value: 'OTHER-1' },
+    { name: 'Task ID', display_value: 'MED-1' },
+  ] }
   const second = { gid: '2', name: 'Második', completed: false, assignee: { gid: '42' } }
   const responses = [
     { data: { gid: '42', name: 'Anna' } },
@@ -22,10 +26,11 @@ test('reads all project pages and returns only the token owner’s open tasks', 
   const result = await loadAsanaTasks('example-token', fetcher)
   assert.equal(result.profile.name, 'Anna')
   assert.deepEqual(result.tasks.map(task => task.gid), ['1', '2'])
-  assert.equal(result.tasks[0].custom_id, 'MED-1')
+  assert.deepEqual(result.tasks.map(task => task.taskId), ['MED-1', '2'])
   assert.equal(urls[0].pathname, '/api/1.0/users/me')
   assert.equal(urls[1].pathname, '/api/1.0/projects/1214108719577446/tasks')
   assert.equal(urls[1].searchParams.get('completed_since'), 'now')
+  assert.ok(urls[1].searchParams.get('opt_fields')?.split(',').includes('custom_fields.display_value'))
   assert.equal(urls[2].searchParams.get('offset'), 'next+/=')
   assert.equal(urls.length, 3)
   assert.ok(urls.every(url => url.origin === 'https://app.asana.com'))
