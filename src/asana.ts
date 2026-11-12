@@ -75,6 +75,41 @@ export async function loadAsanaTaskDescription(token: string, gid: string, fetch
   return data.notes?.trim() ?? ''
 }
 
+// Returns escaped HTML: only generated image/link tags are rendered as markup.
+export async function parseAsanaDescription(token: string, description: string, fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
+  const imageUrlRegex = /https:\/\/app\.asana\.com\/app\/asana\/-\/get_asset\?asset_id=([0-9]+)\b/g
+  const matches = [...description.matchAll(imageUrlRegex)]
+  const get = asanaClient(token, fetcher, signal)
+  const downloadUrls = new Map<string, string>()
+  const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]!)
+
+  // Fetch each attachment once per description; signed URLs are never persisted.
+  await Promise.all([...new Set(matches.map(match => match[1]!))].map(async gid => {
+    try {
+      const { data } = await get<{ download_url?: string | null }>(`/attachments/${gid}`, new URLSearchParams({ opt_fields: 'download_url' }))
+      if (data.download_url && new URL(data.download_url).protocol === 'https:') {
+        downloadUrls.set(gid, data.download_url)
+      }
+    } catch {
+      // A missing attachment must not hide the rest of the task description.
+    }
+  }))
+  signal?.throwIfAborted()
+
+  let html = ''
+  let cursor = 0
+  for (const match of matches) {
+    html += escapeHtml(description.slice(cursor, match.index))
+    const downloadUrl = downloadUrls.get(match[1]!)
+    const image = downloadUrl ? `<img src="${escapeHtml(downloadUrl)}" alt="Asana csatolmány" />` : ''
+    html += `<a href="${escapeHtml(match[0])}" target="_blank" rel="noopener noreferrer">${image}Asana csatolmány megnyitása</a>`
+    cursor = match.index! + match[0].length
+  }
+  return html + escapeHtml(description.slice(cursor))
+}
+
 export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
   const get = asanaClient(token, fetcher, signal)
 

@@ -1,6 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadAsanaTaskDescription, loadAsanaTasks } from '../src/asana'
+import { loadAsanaTaskDescription, loadAsanaTasks, parseAsanaDescription } from '../src/asana'
+
+test('renders attachment links using fresh download URLs and escapes description HTML', async () => {
+  const signal = new AbortController().signal
+  let calls = 0
+  const html = await parseAsanaDescription('example-token', '<script>alert(1)</script>\nhttps://app.asana.com/app/asana/-/get_asset?asset_id=123\nhttps://app.asana.com/app/asana/-/get_asset?asset_id=123', async (input, init) => {
+    calls++
+    assert.equal(String(input), 'https://app.asana.com/api/1.0/attachments/123?opt_fields=download_url')
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer example-token')
+    assert.equal(init?.signal, signal)
+    return Response.json({ data: { download_url: 'https://files.example/image.png?x=1&y=2' } })
+  }, signal)
+  assert.equal(html, '&lt;script&gt;alert(1)&lt;/script&gt;\n<a href="https://app.asana.com/app/asana/-/get_asset?asset_id=123" target="_blank" rel="noopener noreferrer"><img src="https://files.example/image.png?x=1&amp;y=2" alt="Asana csatolmány" />Asana csatolmány megnyitása</a>\n<a href="https://app.asana.com/app/asana/-/get_asset?asset_id=123" target="_blank" rel="noopener noreferrer"><img src="https://files.example/image.png?x=1&amp;y=2" alt="Asana csatolmány" />Asana csatolmány megnyitása</a>')
+  assert.equal(calls, 1)
+})
+
+test('keeps unavailable attachments as links without losing the description', async () => {
+  for (const response of [Response.json({}, { status: 403 }), Response.json({ data: { download_url: null } }), Response.json({ data: { download_url: 'javascript:alert(1)' } })]) {
+    const html = await parseAsanaDescription('token', 'Kép: https://app.asana.com/app/asana/-/get_asset?asset_id=123', async () => response)
+    assert.equal(html, 'Kép: <a href="https://app.asana.com/app/asana/-/get_asset?asset_id=123" target="_blank" rel="noopener noreferrer">Asana csatolmány megnyitása</a>')
+  }
+})
+
+test('escapes attachment URL attributes and skips requests for plain descriptions', async () => {
+  const html = await parseAsanaDescription('token', 'https://app.asana.com/app/asana/-/get_asset?asset_id=123', async () =>
+    Response.json({ data: { download_url: 'https://files.example/image.png?name=" onerror="alert(1)' } }))
+  assert.ok(html.includes('name=&quot; onerror=&quot;alert(1)'))
+  assert.equal(await parseAsanaDescription('token', 'Első sor\nA & B < C', async () => { throw new Error('Unexpected API call') }), 'Első sor\nA &amp; B &lt; C')
+})
 
 test('fetches only the selected task description and preserves line breaks', async () => {
   const signal = new AbortController().signal

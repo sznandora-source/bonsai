@@ -3,13 +3,14 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   loadAsanaTaskDescription,
   loadAsanaTasks,
+  parseAsanaDescription,
   type AsanaTask,
 } from "./asana";
 
 const TOKEN_KEY = "branch-generator:asana-pat";
 const emit = defineEmits<{
   select: [task: AsanaTask];
-  description: [text: string];
+  description: [html: string];
 }>();
 const draftToken = ref("");
 const profileName = ref("");
@@ -102,8 +103,9 @@ watch(selectedGid, async (gid, _, onCleanup) => {
       fetch,
       controller.signal,
     );
+    const html = await parseAsanaDescription(token, text, fetch, controller.signal);
     if (!controller.signal.aborted && gid === selectedGid.value)
-      emit("description", text);
+      emit("description", html);
   } catch {
     if (!controller.signal.aborted && gid === selectedGid.value) {
       descriptionError.value =
