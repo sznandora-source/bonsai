@@ -48,8 +48,8 @@ function toTask(task: AsanaTaskRecord, isSubtask: boolean, parentName?: string):
   return { gid: task.gid, name: task.name, due_on: task.due_on, taskId: getTaskId(task), isSubtask, parentName }
 }
 
-export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
-  async function get<T>(path: string, params: URLSearchParams) {
+function asanaClient(token: string, fetcher: typeof fetch, signal?: AbortSignal) {
+  return async function get<T>(path: string, params: URLSearchParams) {
     let response: Response
     try {
       response = await fetcher(`${API}${path}?${params}`, {
@@ -67,6 +67,16 @@ export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetc
     if (!response.ok) throw new Error('Az Asana most nem tudta betölteni az adatokat. Próbáld újra később.')
     return await response.json() as AsanaResponse<T>
   }
+}
+
+export async function loadAsanaTaskDescription(token: string, gid: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
+  const get = asanaClient(token, fetcher, signal)
+  const { data } = await get<{ notes?: string | null }>(`/tasks/${encodeURIComponent(gid)}`, new URLSearchParams({ opt_fields: 'notes' }))
+  return data.notes?.trim() ?? ''
+}
+
+export async function loadAsanaTasks(token: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
+  const get = asanaClient(token, fetcher, signal)
 
   async function* listTasks(path: string, query: Record<string, string>) {
     const params = new URLSearchParams({ limit: '100', ...query })

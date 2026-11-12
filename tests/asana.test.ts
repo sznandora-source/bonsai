@@ -1,6 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadAsanaTasks } from '../src/asana'
+import { loadAsanaTaskDescription, loadAsanaTasks } from '../src/asana'
+
+test('fetches only the selected task description and preserves line breaks', async () => {
+  const signal = new AbortController().signal
+  const description = await loadAsanaTaskDescription('example-token', '42', async (input, init) => {
+    const url = new URL(String(input))
+    assert.equal(url.href, 'https://app.asana.com/api/1.0/tasks/42?opt_fields=notes')
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer example-token')
+    assert.equal(init?.signal, signal)
+    return Response.json({ data: { notes: 'Első sor\n\nMásodik sor' } })
+  }, signal)
+  assert.equal(description, 'Első sor\n\nMásodik sor')
+  assert.equal(await loadAsanaTaskDescription('example-token', '43', async () =>
+    Response.json({ data: { notes: '  \n ' } })), '')
+})
 
 test('reads all project pages and returns only the token owner’s open tasks', async () => {
   const first = { gid: '1', name: 'Első', completed: false, num_subtasks: 0, assignee: { gid: '42' }, custom_fields: [

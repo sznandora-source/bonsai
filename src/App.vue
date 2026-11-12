@@ -8,6 +8,7 @@ import type { AsanaTask } from './asana'
 const type = ref<BranchType>('feature')
 const taskId = ref('')
 const title = ref('')
+const asanaDescription = ref('')
 const copied = ref(false)
 const copyError = ref(false)
 const resultElement = ref<HTMLDivElement | null>(null)
@@ -49,7 +50,7 @@ async function copyBranchName() {
         <form class="form-card" @submit.prevent="copyBranchName">
           <div class="card-heading"><span class="step">01 / ADATOK</span><span class="card-dot"></span></div>
 
-          <AsanaTasks @select="fillFromAsana" />
+          <AsanaTasks @select="fillFromAsana" @description="asanaDescription = $event" />
 
           <div class="field">
             <label for="branch-type">Task type</label>
@@ -85,6 +86,10 @@ async function copyBranchName() {
               <span>{{ copied ? 'Másolva!' : 'Branch név másolása' }}</span><span aria-hidden="true">{{ copied ? '✓' : '↗' }}</span>
             </button>
             <p v-if="copyError" class="copy-error" role="alert">A böngésző nem engedte a másolást. A név ki van jelölve; másold ki a billentyűzettel (⌘C / Ctrl+C).</p>
+            <section v-if="asanaDescription" class="task-description" aria-labelledby="asana-description-title">
+              <h3 id="asana-description-title">Asana-feladat leírása</h3>
+              <p>{{ asanaDescription }}</p>
+            </section>
           </div>
           <div class="output-foot"><span>FORMÁTUM</span><code>type/task-id-title</code></div>
         </section>
@@ -93,3 +98,24 @@ async function copyBranchName() {
     <footer>BRANCH NAME GENERATOR <span>·</span> Egyszerűbb fejlesztői munkafolyamat.</footer>
   </main>
 </template>
+
+<style scoped>
+.task-description {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #41644d;
+}
+
+.task-description h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.task-description p {
+  margin: 0;
+  color: #d5e3d5;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+</style>

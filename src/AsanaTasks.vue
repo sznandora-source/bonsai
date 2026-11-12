@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
-import { loadAsanaTasks, type AsanaTask } from "./asana";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  loadAsanaTaskDescription,
+  loadAsanaTasks,
+  type AsanaTask,
+} from "./asana";
 
 const TOKEN_KEY = "branch-generator:asana-pat";
-const emit = defineEmits<{ select: [task: AsanaTask] }>();
+const emit = defineEmits<{
+  select: [task: AsanaTask];
+  description: [text: string];
+}>();
 const draftToken = ref("");
 const profileName = ref("");
 const tasks = ref<AsanaTask[]>([]);
 const selectedGid = ref("");
 const loading = ref(false);
 const error = ref("");
+const descriptionError = ref("");
 const hasSavedToken = ref(false);
 const storageError = ref("");
 let token = "";
@@ -80,6 +88,30 @@ function selectTask() {
   if (task) emit("select", task);
 }
 
+watch(selectedGid, async (gid, _, onCleanup) => {
+  emit("description", "");
+  descriptionError.value = "";
+  if (!gid || !token) return;
+
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const text = await loadAsanaTaskDescription(
+      token,
+      gid,
+      fetch,
+      controller.signal,
+    );
+    if (!controller.signal.aborted && gid === selectedGid.value)
+      emit("description", text);
+  } catch {
+    if (!controller.signal.aborted && gid === selectedGid.value) {
+      descriptionError.value =
+        "Nem sikerült betölteni a kiválasztott feladat leírását.";
+    }
+  }
+});
+
 onMounted(() => {
   try {
     draftToken.value = localStorage.getItem(TOKEN_KEY) ?? "";
@@ -132,13 +164,15 @@ onBeforeUnmount(() => request?.abort());
           <label for="asana-task">Nyitott feladatok és alfeladatok</label>
           <select
             id="asana-task"
+            class="asana-task"
             v-model="selectedGid"
             :disabled="loading"
             @change="selectTask"
           >
             <option value="">Válassz egy feladatot…</option>
             <option v-for="task in tasks" :key="task.gid" :value="task.gid">
-              {{ task.isSubtask ? `${task.parentName || "Alfeladat"} · ` : "" }}{{ task.name }}
+              {{ task.isSubtask ? `${task.parentName || "Alfeladat"} · ` : ""
+              }}{{ task.name }}
             </option>
           </select>
         </template>
@@ -154,6 +188,9 @@ onBeforeUnmount(() => request?.abort());
       </template>
       <p v-if="loading" role="status">Asana-feladatok betöltése…</p>
       <p v-if="error" class="asana-error" role="alert">{{ error }}</p>
+      <p v-if="descriptionError" class="asana-error" role="alert">
+        {{ descriptionError }}
+      </p>
       <p v-if="storageError" class="asana-error" role="alert">
         {{ storageError }}
       </p>
@@ -221,5 +258,8 @@ summary span {
 }
 .asana-error {
   color: #8f2e2e;
+}
+.asana-task {
+  text-overflow: ellipsis;
 }
 </style>
