@@ -1,0 +1,24 @@
+meta {
+  name: 01 - Asana profile
+  type: http
+  seq: 1
+}
+
+get {
+  url: https://app.asana.com/api/1.0/users/me?opt_fields=gid,name
+  body: none
+  auth: bearer
+}
+
+params:query {
+  opt_fields: gid,name
+}
+
+auth:bearer {
+  token: {{asana_pat}}
+}
+
+script:post-response {
+  const gid = res.getStatus() === 200 ? res.getBody()?.data?.gid : null;
+  bru.setVar("asana_user_gid", typeof gid === "string" ? gid : "");
+}

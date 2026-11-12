@@ -1,0 +1,42 @@
+meta {
+  name: 02 - My open project tasks
+  type: http
+  seq: 2
+}
+
+get {
+  url: https://app.asana.com/api/1.0/projects/{{asana_project_gid}}/tasks?completed_since=now&limit=100&opt_fields=gid,name,due_on,completed,assignee.gid,permalink_url
+  body: none
+  auth: bearer
+}
+
+params:query {
+  completed_since: now
+  limit: 100
+  opt_fields: gid,name,due_on,completed,assignee.gid,permalink_url
+  ~offset: 
+}
+
+auth:bearer {
+  token: {{asana_pat}}
+}
+
+script:pre-request {
+  if (!/^\d+$/.test(bru.getEnvVar("asana_project_gid") || "")) {
+    throw new Error("Set asana_project_gid in the Local environment.");
+  }
+  if (!bru.getVar("asana_user_gid")) {
+    throw new Error("Send 01 - Asana profile successfully first.");
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (res.getStatus() === 200 && Array.isArray(body?.data)) {
+    const userGid = bru.getVar("asana_user_gid");
+    res.setBody({
+      ...body,
+      data: body.data.filter(task => task.completed === false && task.assignee?.gid === userGid)
+    });
+  }
+}
