@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { AppConfig } from "./config";
 import {
   loadAsanaTaskDescription,
   loadAsanaTasks,
   parseAsanaDescription,
   type AsanaTask,
+  type AsanaLoadProgress,
 } from "./asana";
 
 const TOKEN_KEY = "branch-generator:asana-pat";
@@ -17,6 +19,7 @@ const profileName = ref("");
 const tasks = ref<AsanaTask[]>([]);
 const selectedGid = ref("");
 const loading = ref(false);
+const loadProgress = ref<AsanaLoadProgress>();
 const error = ref("");
 const descriptionError = ref("");
 const hasSavedToken = ref(false);
@@ -30,9 +33,16 @@ async function fetchTasks() {
   const controller = new AbortController();
   request = controller;
   loading.value = true;
+  loadProgress.value = undefined;
   error.value = "";
   try {
-    const result = await loadAsanaTasks(candidate, fetch, controller.signal);
+    const result = await loadAsanaTasks(candidate, fetch, controller.signal, {
+      projectGid: AppConfig.asanaGid,
+      onProgress: (progress) => {
+        if (request === controller && !controller.signal.aborted)
+          loadProgress.value = progress;
+      },
+    });
     if (controller.signal.aborted) return;
     token = candidate;
     try {
@@ -188,7 +198,29 @@ onBeforeUnmount(() => request?.abort());
           <button type="button" @click="disconnect">Leválasztás</button>
         </div>
       </template>
-      <p v-if="loading" role="status">Asana-feladatok betöltése…</p>
+      <div v-if="loading" class="asana-loading" role="status">
+        <template v-if="loadProgress?.phase === 'subtasks'">
+          <p>
+            Alfeladatok átnézése: {{ loadProgress.completedParents }} /
+            {{ loadProgress.totalParents }} feladat feldolgozva.
+          </p>
+          <progress
+            aria-label="Alfeladatok átnézése"
+            :value="loadProgress.completedParents"
+            :max="loadProgress.totalParents || 1"
+          ></progress>
+          <p class="hint">
+            További alfeladatok megtalálásakor az összesítő szám növekedhet.
+          </p>
+        </template>
+        <template v-else>
+          <p v-if="loadProgress?.phase === 'project'">
+            Projektfeladatok betöltése… {{ loadProgress.projectTasks }} feladat beolvasva.
+          </p>
+          <p v-else>Asana-kapcsolat ellenőrzése…</p>
+          <progress aria-label="Asana-feladatok betöltése"></progress>
+        </template>
+      </div>
       <p v-if="error" class="asana-error" role="alert">{{ error }}</p>
       <p v-if="descriptionError" class="asana-error" role="alert">
         {{ descriptionError }}
@@ -263,5 +295,13 @@ summary span {
 }
 .asana-task {
   text-overflow: ellipsis;
+}
+.asana-loading {
+  display: grid;
+  gap: 6px;
+}
+.asana-loading progress {
+  width: 100%;
+  accent-color: #28543a;
 }
 </style>

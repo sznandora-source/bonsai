@@ -13,6 +13,8 @@ Példa: `MED-131` feladatazonosító és `Hibás leírások javítása` cím ese
 
 Az **Asana-feladatok** részt lenyitva a saját [Asana PAT-oddal](https://developers.asana.com/docs/personal-access-token) csatlakozhatsz. A lista a token tulajdonosára osztott nyitott feladatokat mutatja a `1214108719577446` projektből, valamint a hozzá rendelt főfeladatok nyitott alfeladatait minden szinten, akkor is, ha a főfeladat lezárt vagy az alfeladatnak más a felelőse. A projekt másra osztott vagy felelős nélküli főfeladatai alatt is megkeresi a token tulajdonosára osztott nyitott alfeladatokat, lezárt köztes feladatokon keresztül és több szinten is. A kiválasztott feladat kitölti a címet és az azonosítót (az Asana egyedi feladatazonosítóját, vagy ha nincs ilyen, a feladat GID-jét); mindkettő átírható. Sikeres csatlakozáskor az app a böngésző `localStorage`-ába menti a tokent, és újratöltés után automatikusan újracsatlakozik. A **Leválasztás** törli a mentett tokent. Az Asana-listához internetkapcsolat kell; a kézi branchgenerálás offline is működik.
 
+Az alfeladatok lekérése legfeljebb öt párhuzamos kéréssel történik. A betöltésjelző külön mutatja a projektfeladatok beolvasását és az alfeladatok átnézését, az utóbbinál a már feldolgozott és az eddig felfedezett szülőfeladatok számával. Újabb szintek felfedezésekor az összesítő szám növekedhet. A párhuzamosítás a várakozási időt csökkenti; az API-kérések számát és az Asana perces kéréskorlátját nem változtatja meg.
+
 ## Ellenőrzés
 
 ```bash

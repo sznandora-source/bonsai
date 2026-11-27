@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadAsanaTaskDescription, loadAsanaTasks, parseAsanaDescription } from '../src/asana'
+import { loadAsanaTaskDescription, loadAsanaTasks as loadTasks, parseAsanaDescription } from '../src/asana'
+
+const loadAsanaTasks: typeof loadTasks = (token, fetcher, signal, options) =>
+  loadTasks(token, fetcher, signal, { projectGid: '1214108719577446', ...options })
 
 test('renders attachment links using fresh download URLs and escapes description HTML', async () => {
   const signal = new AbortController().signal
@@ -201,4 +204,173 @@ test('stops before reading the project when the PAT is rejected', async () => {
     return Response.json({}, { status: 401 })
   }), /token/i)
   assert.equal(calls, 1)
+})
+
+test('loads independent subtask lists concurrently with at most five requests in flight', async () => {
+  const owner = { gid: '42', name: 'Anna' }
+  const parent = (gid: string) => ({ gid, name: gid, assignee: owner, completed: false, num_subtasks: 1 })
+  const pending: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const loading = loadAsanaTasks('token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.includes('/projects/')) {
+      return Response.json({ data: Array.from({ length: 8 }, (_, i) => parent(`parent-${i}`)) })
+    }
+    active++
+    peak = Math.max(peak, active)
+    await new Promise<void>(resolve => pending.push(resolve))
+    active--
+    const gid = url.pathname.split('/').at(-2)!
+    return Response.json({ data: [{ gid: `${gid}-child`, name: gid, completed: false, num_subtasks: 0 }] })
+  })
+  // Leave responses pending to prove overlap without relying on elapsed time.
+  await new Promise(resolve => setImmediate(resolve))
+  const initialActive = active
+  while (pending.length) {
+    pending.pop()!()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const result = await loading
+  assert.equal(initialActive, 5)
+  assert.equal(peak, 5)
+  assert.deepEqual(result.tasks.filter(task => task.isSubtask).map(task => task.gid), [
+    'parent-0-child', 'parent-1-child', 'parent-2-child', 'parent-3-child',
+    'parent-4-child', 'parent-5-child', 'parent-6-child', 'parent-7-child',
+  ])
+})
+
+test('reports progress while discovering nested subtasks and reading additional pages', async () => {
+  const snapshots: Array<{ phase: string; completedParents: number; totalParents: number }> = []
+  const owner = { gid: '42', name: 'Anna' }
+  const result = await loadAsanaTasks('token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.includes('/projects/')) {
+      return Response.json({ data: [{ gid: 'parent', name: 'parent', assignee: owner, completed: false, num_subtasks: 1 }] })
+    }
+    if (url.pathname.endsWith('/tasks/parent/subtasks')) {
+      if (url.searchParams.has('offset')) {
+        return Response.json({ data: [{ gid: 'last', name: 'last', completed: false, num_subtasks: 0 }] })
+      }
+      return Response.json({ data: [{ gid: 'nested', name: 'nested', completed: true, num_subtasks: 1 }], next_page: { offset: 'next' } })
+    }
+    assert.equal(url.pathname, '/api/1.0/tasks/nested/subtasks')
+    return Response.json({ data: [{ gid: 'deep', name: 'deep', completed: false, num_subtasks: 0 }] })
+  }, undefined, { projectGid: '1214108719577446', onProgress: progress => snapshots.push({ ...progress }) })
+  assert.deepEqual(result.tasks.map(task => task.gid), ['parent', 'last', 'deep'])
+  assert.equal(snapshots[0]?.phase, 'profile')
+  assert.ok(snapshots.some(progress => progress.phase === 'project'))
+  assert.ok(snapshots.some(progress => progress.phase === 'subtasks' && progress.completedParents === 0 && progress.totalParents === 1))
+  assert.ok(snapshots.some(progress => progress.totalParents === 2 && progress.completedParents < 2))
+  assert.equal(snapshots.at(-1)?.completedParents, 2)
+  assert.equal(snapshots.at(-1)?.totalParents, 2)
+})
+
+test('does not request a next page or another parent after cancellation', async () => {
+  const controller = new AbortController()
+  let subtaskCalls = 0
+  await assert.rejects(loadAsanaTasks('token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: { gid: '42', name: 'Anna' } })
+    if (url.pathname.includes('/projects/')) {
+      return Response.json({ data: [{ gid: 'parent', name: 'parent', completed: true, num_subtasks: 1 }] })
+    }
+    subtaskCalls++
+    controller.abort()
+    return Response.json({ data: [], next_page: { offset: 'next' } })
+  }, controller.signal), { name: 'AbortError' })
+  assert.equal(subtaskCalls, 1)
+})
+
+test('parallelizes newly discovered branches even when there is only one project parent', async () => {
+  const pending: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const loading = loadAsanaTasks('token', async input => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('/users/me')) return Response.json({ data: { gid: '42', name: 'Anna' } })
+    if (path.includes('/projects/')) {
+      return Response.json({ data: [{ gid: 'root', name: 'root', completed: true, num_subtasks: 8 }] })
+    }
+    if (path.endsWith('/tasks/root/subtasks')) {
+      return Response.json({ data: Array.from({ length: 8 }, (_, i) => ({ gid: `branch-${i}`, name: `branch-${i}`, completed: true, num_subtasks: 1 })) })
+    }
+    active++
+    peak = Math.max(peak, active)
+    await new Promise<void>(resolve => pending.push(resolve))
+    active--
+    const gid = path.split('/').at(-2)!
+    return Response.json({ data: [{ gid: `${gid}-child`, name: gid, assignee: { gid: '42' }, completed: false, num_subtasks: 0 }] })
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  const initialActive = active
+  while (pending.length) {
+    pending.pop()!()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const result = await loading
+  assert.equal(initialActive, 5)
+  assert.equal(peak, 5)
+  assert.equal(result.tasks.length, 8)
+})
+
+test('aborts sibling requests and stops scheduling after one subtask request fails', async () => {
+  const controller = new AbortController()
+  const pending: Array<(response: Response) => void> = []
+  const signals: AbortSignal[] = []
+  const snapshots: number[] = []
+  let subtaskCalls = 0
+  const loading = loadAsanaTasks('token', async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('/users/me')) return Response.json({ data: { gid: '42', name: 'Anna' } })
+    if (path.includes('/projects/')) {
+      return Response.json({ data: Array.from({ length: 8 }, (_, i) => ({ gid: `parent-${i}`, name: `parent-${i}`, completed: true, num_subtasks: 1 })) })
+    }
+    subtaskCalls++
+    const signal = init?.signal as AbortSignal
+    signals.push(signal)
+    return new Promise<Response>((resolve, reject) => {
+      pending.push(resolve)
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  }, controller.signal, {
+    projectGid: '1214108719577446',
+    onProgress: progress => snapshots.push(progress.completedParents),
+  })
+  const rejected = assert.rejects(loading, /túl sok kérés/i)
+  await new Promise(resolve => setImmediate(resolve))
+  pending[0]!(Response.json({}, { status: 429 }))
+  await rejected
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(subtaskCalls, 5)
+  assert.ok(signals.every(signal => signal.aborted))
+  assert.equal(controller.signal.aborted, false)
+  assert.equal(snapshots.at(-1), 0)
+})
+
+test('preserves a failure when successful sibling requests finish at the same time', async () => {
+  for (const delay of [5, 8, 18]) {
+    const loading = loadAsanaTasks('token', async input => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/users/me')) return Response.json({ data: { gid: '42', name: 'Anna' } })
+      if (path.includes('/projects/')) {
+        return Response.json({ data: Array.from({ length: 8 }, (_, i) => ({ gid: `parent-${i}`, name: `parent-${i}`, completed: true, num_subtasks: 1 })) })
+      }
+      if (path.endsWith('/tasks/parent-1/subtasks')) {
+        for (let i = 0; i < delay; i++) await Promise.resolve()
+        return Response.json({}, { status: 429 })
+      }
+      return Response.json({ data: [] })
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const outcome = await Promise.race([
+      loading.then(() => 'unexpected success', error => error),
+      new Promise(resolve => { timer = setTimeout(() => resolve('load hung'), 100) }),
+    ])
+    clearTimeout(timer)
+    assert.ok(outcome instanceof Error, `Expected failure for delay ${delay}, got ${String(outcome)}`)
+    assert.match(outcome.message, /túl sok kérés/i)
+  }
 })

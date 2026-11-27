@@ -1,13 +1,23 @@
-import { AppConfig } from "./config";
-
 const API = "https://app.asana.com/api/1.0";
-const PROJECT_GID = AppConfig.asanaGid;
+const SUBTASK_CONCURRENCY = 5;
 const TASK_FIELDS =
   "gid,name,due_on,completed,custom_fields.name,custom_fields.display_value,custom_fields.id_prefix,custom_fields.enabled";
 
 interface AsanaProfile {
   gid: string;
   name: string;
+}
+
+export interface AsanaLoadProgress {
+  phase: "profile" | "project" | "subtasks";
+  projectTasks: number;
+  completedParents: number;
+  totalParents: number;
+}
+
+interface AsanaLoadOptions {
+  projectGid: string;
+  onProgress?: (progress: AsanaLoadProgress) => void;
 }
 
 export interface AsanaTask {
@@ -76,6 +86,7 @@ function asanaClient(
   signal?: AbortSignal,
 ) {
   return async function get<T>(path: string, params: URLSearchParams) {
+    signal?.throwIfAborted();
     let response: Response;
     try {
       response = await fetcher(`${API}${path}?${params}`, {
@@ -88,6 +99,7 @@ function asanaClient(
         signal,
       });
     } catch {
+      signal?.throwIfAborted();
       throw new Error(
         "Az Asana nem érhető el. Ellenőrizd az internetkapcsolatot, és próbáld újra.",
       );
@@ -186,14 +198,53 @@ export async function loadAsanaTasks(
   token: string,
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
+  options?: AsanaLoadOptions,
 ) {
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+  try {
+    return await loadAsanaTasksWithSignal(token, fetcher, controller.signal, options);
+  } catch (error) {
+    // A failed load must not leave sibling requests running behind a retry.
+    controller.abort();
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+async function loadAsanaTasksWithSignal(
+  token: string,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+  options?: AsanaLoadOptions,
+) {
+  const projectGid = options?.projectGid?.trim();
+  if (!projectGid)
+    throw new Error("Hiányzik az Asana-projekt azonosítója a konfigurációból.");
   const get = asanaClient(token, fetcher, signal);
+  let stopped = false;
+  let failure: unknown;
+  const progress: AsanaLoadProgress = {
+    phase: "profile",
+    projectTasks: 0,
+    completedParents: 0,
+    totalParents: 0,
+  };
+  const reportProgress = () => {
+    if (!stopped && !signal?.aborted) options?.onProgress?.({ ...progress });
+  };
+  reportProgress();
 
   async function* listTasks(path: string, query: Record<string, string>) {
     const params = new URLSearchParams({ limit: "100", ...query });
     const offsets = new Set<string>();
     let offset: string | undefined;
     do {
+      signal?.throwIfAborted();
+      if (stopped) return;
       if (offset) {
         if (offsets.has(offset))
           throw new Error(
@@ -203,6 +254,7 @@ export async function loadAsanaTasks(
         params.set("offset", offset);
       }
       const page = await get<AsanaTaskRecord[]>(path, params);
+      signal?.throwIfAborted();
       yield* page.data;
       offset = page.next_page?.offset;
     } while (offset);
@@ -217,11 +269,17 @@ export async function loadAsanaTasks(
   const children = new Map<string, string[]>();
   const visible = new Set<string>();
   const includeDescendants = new Set<string>();
-  for await (const task of listTasks(`/projects/${PROJECT_GID}/tasks`, {
-    opt_fields: `${TASK_FIELDS},assignee.gid,parent.gid,parent.name,num_subtasks`,
-  })) {
+  progress.phase = "project";
+  reportProgress();
+  for await (const task of listTasks(
+    `/projects/${encodeURIComponent(projectGid)}/tasks`,
+    { opt_fields: `${TASK_FIELDS},assignee.gid,parent.gid,parent.name,num_subtasks` },
+  )) {
+    progress.projectTasks++;
     // A completed parent can still have open subtasks.
     if (task.num_subtasks !== 0) parents.set(task.gid, task.name);
+    progress.totalParents = parents.size;
+    reportProgress();
     if (task.assignee?.gid !== profile.gid) continue;
     visible.add(task.gid);
     includeDescendants.add(task.gid);
@@ -232,19 +290,66 @@ export async function loadAsanaTasks(
       );
   }
 
-  // The Map iterator also visits newly discovered parents, once per GID.
-  for (const [gid, name] of parents) {
+  const queue = [...parents.keys()];
+  const mergeOrder = new Set(queue);
+  const subtaskLists = new Map<string, AsanaTaskRecord[]>();
+  let nextParent = 0;
+  progress.phase = "subtasks";
+  reportProgress();
+
+  async function readSubtasks(gid: string) {
+    try {
+      signal.throwIfAborted();
+      const records: AsanaTaskRecord[] = [];
+      for await (const task of listTasks(
+        `/tasks/${encodeURIComponent(gid)}/subtasks`,
+        { opt_fields: `${TASK_FIELDS},assignee.gid,num_subtasks` },
+      )) {
+        records.push(task);
+        if (task.num_subtasks !== 0 && !parents.has(task.gid)) {
+          parents.set(task.gid, task.name);
+          queue.push(task.gid);
+          progress.totalParents = queue.length;
+          reportProgress();
+        }
+      }
+      if (stopped) return;
+      signal.throwIfAborted();
+      subtaskLists.set(gid, records);
+      progress.completedParents++;
+      reportProgress();
+    } catch (error) {
+      if (!stopped) failure = error;
+      stopped = true;
+      throw error;
+    }
+  }
+
+  const active = new Set<Promise<void>>();
+  while (nextParent < queue.length || active.size) {
+    if (stopped) throw failure;
+    signal.throwIfAborted();
+    while (
+      !stopped && nextParent < queue.length && active.size < SUBTASK_CONCURRENCY
+    ) {
+      const gid = queue[nextParent++]!;
+      const request = readSubtasks(gid).finally(() => active.delete(request));
+      active.add(request);
+    }
+    await Promise.race(active);
+  }
+  // A sibling can fail in the same microtask turn in which another request wins the race.
+  if (stopped) throw failure;
+
+  // Merge in discovery order so network timing cannot reorder the task picker.
+  for (const gid of mergeOrder) {
+    const name = parents.get(gid)!;
     const childGids: string[] = [];
     children.set(gid, childGids);
-    for await (const task of listTasks(
-      `/tasks/${encodeURIComponent(gid)}/subtasks`,
-      {
-        opt_fields: `${TASK_FIELDS},assignee.gid,num_subtasks`,
-      },
-    )) {
+    for (const task of subtaskLists.get(gid) ?? []) {
+      if (parents.has(task.gid)) mergeOrder.add(task.gid);
       childGids.push(task.gid);
       if (task.assignee?.gid === profile.gid) visible.add(task.gid);
-      if (task.num_subtasks !== 0) parents.set(task.gid, task.name);
       if (task.completed !== false) continue;
       const existing = tasks.get(task.gid);
       const parentName = name.trim() || existing?.parentName;
