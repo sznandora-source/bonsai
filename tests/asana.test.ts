@@ -91,7 +91,10 @@ test('includes and labels open subtasks of my project tasks without duplicating 
     urls.push(url)
     if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
     if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
-      return Response.json({ data: [task('parent', owner, 4), duplicate, standalone, task('other-parent', other, 1)] })
+      return Response.json({ data: [task('parent', owner, 4), duplicate, standalone, { ...task('other-parent', other, 1), name: 'Másik főfeladat' }] })
+    }
+    if (url.pathname.endsWith('/tasks/other-parent/subtasks')) {
+      return Response.json({ data: [standalone] })
     }
     assert.equal(url.pathname, '/api/1.0/tasks/parent/subtasks')
     assert.equal(url.searchParams.has('completed_since'), false)
@@ -107,7 +110,69 @@ test('includes and labels open subtasks of my project tasks without duplicating 
   assert.deepEqual(result.tasks.map(task => task.parentName), [
     undefined, 'parent', 'Másik főfeladat', 'parent', 'parent',
   ])
-  assert.equal(urls.length, 4)
+  assert.equal(urls.length, 5)
+})
+
+test('includes my open subtasks under other or unassigned project parents', async () => {
+  for (const assignee of [{ gid: '17' }, null]) {
+    const owner = { gid: '42', name: 'Anna' }
+    const task = (gid: string, assignedTo: { gid: string } | null, completed = false, num_subtasks = 0) =>
+      ({ gid, name: gid, assignee: assignedTo, completed, num_subtasks })
+    const result = await loadAsanaTasks('token', async input => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+      if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
+        return Response.json({ data: [task('parent', assignee, false, 4)] })
+      }
+      assert.equal(url.pathname, '/api/1.0/tasks/parent/subtasks')
+      const data = [task('mine', owner), task('other', { gid: '17' }), task('unassigned', null), task('closed', owner, true)]
+      // Asana only returns requested optional fields.
+      if (!url.searchParams.get('opt_fields')?.split(',').includes('assignee.gid')) {
+        return Response.json({ data: data.map(({ assignee, ...rest }) => rest) })
+      }
+      return Response.json({ data })
+    })
+    assert.deepEqual(result.tasks.map(({ gid, isSubtask, parentName }) => [gid, isSubtask, parentName]), [
+      ['mine', true, 'parent'],
+    ])
+  }
+})
+
+test('finds my nested subtasks through closed parents assigned to others', async () => {
+  const owner = { gid: '42', name: 'Anna' }
+  const other = { gid: '17' }
+  const result = await loadAsanaTasks('token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
+      return Response.json({ data: [{ gid: 'parent', name: 'parent', assignee: other, completed: true, num_subtasks: 1 }] })
+    }
+    if (url.pathname.endsWith('/tasks/parent/subtasks')) {
+      return Response.json({ data: [{ gid: 'middle', name: 'middle', assignee: null, completed: true, num_subtasks: 1 }] })
+    }
+    assert.equal(url.pathname, '/api/1.0/tasks/middle/subtasks')
+    return Response.json({ data: [{ gid: 'mine', name: 'mine', assignee: owner, completed: false, num_subtasks: 0 }] })
+  })
+  assert.deepEqual(result.tasks.map(task => [task.gid, task.isSubtask, task.parentName]), [['mine', true, 'middle']])
+})
+
+test('preserves all descendants of my project tasks regardless of project entry order', async () => {
+  const owner = { gid: '42', name: 'Anna' }
+  const other = { gid: '17' }
+  const middle = { gid: 'middle', name: 'middle', assignee: other, completed: true, num_subtasks: 1 }
+  const result = await loadAsanaTasks('token', async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/users/me')) return Response.json({ data: owner })
+    if (url.pathname.endsWith('/projects/1214108719577446/tasks')) {
+      return Response.json({ data: [middle, { gid: 'parent', name: 'parent', assignee: owner, completed: false, num_subtasks: 1 }] })
+    }
+    if (url.pathname.endsWith('/tasks/parent/subtasks')) return Response.json({ data: [middle] })
+    assert.equal(url.pathname, '/api/1.0/tasks/middle/subtasks')
+    return Response.json({ data: [{ gid: 'other-child', name: 'other-child', assignee: other, completed: false, num_subtasks: 0 }] })
+  })
+  assert.deepEqual(result.tasks.map(task => [task.gid, task.isSubtask, task.parentName]), [
+    ['parent', false, undefined], ['other-child', true, 'middle'],
+  ])
 })
 
 test('finds open descendants even if a parent is closed or the subtask is nested', async () => {
