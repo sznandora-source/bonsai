@@ -1,32 +1,32 @@
-# Branch név generátor
+# Branch Name Generator
 
-Vue 3 + TypeScript alkalmazás a `type/task-id-title` formátumú Git branch nevekhez.
+A Vue 3 + TypeScript application for generating Git branch names in the `type/task-id-title` format.
 
-## Indítás
+## Getting Started
 
 ```bash
 npm install
 npm run dev
 ```
 
-Példa: `MED-131` feladatazonosító és `Hibás leírások javítása` cím esetén az eredmény `feature/MED-131-hibas-leirasok-javitasa`.
+Example: task ID `MED-131` and title `Fix incorrect descriptions` produce `feature/MED-131-fix-incorrect-descriptions`.
 
-Az **Asana-feladatok** részt lenyitva a saját [Asana PAT-oddal](https://developers.asana.com/docs/personal-access-token) csatlakozhatsz. A lista a token tulajdonosára osztott nyitott feladatokat mutatja a `1214108719577446` projektből, valamint a hozzá rendelt főfeladatok nyitott alfeladatait minden szinten, akkor is, ha a főfeladat lezárt vagy az alfeladatnak más a felelőse. A projekt másra osztott vagy felelős nélküli főfeladatai alatt is megkeresi a token tulajdonosára osztott nyitott alfeladatokat, lezárt köztes feladatokon keresztül és több szinten is. A kiválasztott feladat kitölti a címet és az azonosítót (az Asana egyedi feladatazonosítóját, vagy ha nincs ilyen, a feladat GID-jét); mindkettő átírható. Sikeres csatlakozáskor az app a böngésző `localStorage`-ába menti a tokent, és újratöltés után automatikusan újracsatlakozik. A **Leválasztás** törli a mentett tokent. Az Asana-listához internetkapcsolat kell; a kézi branchgenerálás offline is működik.
+Expand the **Asana tasks** section to connect with your own [Asana personal access token (PAT)](https://developers.asana.com/docs/personal-access-token). The list shows open tasks assigned to the token owner in project `1214108719577446`, along with open subtasks at every level under top-level tasks assigned to them, even if the top-level task is completed or a subtask is assigned to someone else. It also searches beneath top-level project tasks assigned to others or left unassigned for open subtasks assigned to the token owner, traversing multiple levels and completed intermediate tasks. Selecting a task fills in the title and ID (the Asana custom task ID, or the task GID if no custom ID is available); both fields remain editable. After a successful connection, the app saves the token in the browser's `localStorage` and reconnects automatically after a reload. **Disconnect** removes the saved token. The Asana list requires an internet connection; manual branch name generation also works offline.
 
-Az alfeladatok lekérése legfeljebb öt párhuzamos kéréssel történik. A betöltésjelző külön mutatja a projektfeladatok beolvasását és az alfeladatok átnézését, az utóbbinál a már feldolgozott és az eddig felfedezett szülőfeladatok számával. Újabb szintek felfedezésekor az összesítő szám növekedhet. A párhuzamosítás a várakozási időt csökkenti; az API-kérések számát és az Asana perces kéréskorlátját nem változtatja meg.
+Subtasks are fetched with up to five concurrent requests. The loading indicator shows separate stages for loading project tasks and scanning subtasks. During the subtask scan, it displays the number of parent tasks already processed and the total discovered so far. The total may increase as additional levels are discovered. Concurrent fetching reduces waiting time; it does not change the number of API requests or Asana's per-minute request limit.
 
-## Ellenőrzés
+## Validation
 
 ```bash
-npm run typecheck # Szigorú típusellenőrzés: Vue, TypeScript, konfiguráció és tesztek
-npm run build     # Típusellenőrzés és production build
-npm test          # Típusellenőrzés, build és a TypeScript-tesztek futtatása
+npm run typecheck # Strict type checking: Vue, TypeScript, configuration, and tests
+npm run build     # Type checking and production build
+npm test          # Type checking, build, and TypeScript tests
 ```
 
-A forráskód és a tesztek TypeScriptet használnak. A Vue komponensek típusait a `vue-tsc` ellenőrzi; a Node tesztfuttató a `tsx` segítségével futtatja a `.test.ts` fájlokat. A konfiguráció a `tsconfig.json` és a `vite.config.ts` fájlokban található.
+The source code and tests use TypeScript. Vue components are type-checked with `vue-tsc`; the Node test runner uses `tsx` to execute `.test.ts` files. Configuration is defined in `tsconfig.json` and `vite.config.ts`.
 
-## Telepítés és offline használat
+## Installation and Offline Use
 
-A telepíthető PWA-hoz futtasd a production buildet (`npm run build`), majd szolgáld ki HTTPS-en vagy helyben a `npm run preview` paranccsal. A böngésző telepítési lehetőségével asztali alkalmazásként menthető. Az első online megnyitás után a service worker gyorsítótárazza az alkalmazás HTML, JavaScript, CSS és ikonfájljait; ezután offline is megnyitható.
+To use the installable PWA, create a production build (`npm run build`), then serve it over HTTPS or locally with `npm run preview`. Use your browser's installation option to install it as a desktop app. After the first online visit, the service worker caches the app's HTML, JavaScript, CSS, and icon files, allowing it to open offline.
 
-S3-ra a `dist/` mappa **tartalmát** töltsd fel. A közvetlen S3 website endpoint HTTP-t használ, ezért a modern Clipboard API és a PWA telepítéséhez HTTPS-es kiszolgálás (például CloudFront) kell. A másolás gomb HTTP-n a böngésző régebbi másolási parancsával is próbálkozik; ha azt is tiltja a böngésző, kijelöli az eredményt kézi másoláshoz.
+For S3 deployment, upload the **contents** of the `dist/` directory. The direct S3 website endpoint uses HTTP, so the modern Clipboard API and PWA installation require HTTPS hosting, for example through CloudFront. On HTTP, the copy button also tries the browser's legacy copy command; if the browser blocks that too, it selects the result for manual copying.
